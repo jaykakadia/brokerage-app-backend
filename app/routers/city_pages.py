@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, Query, Request, status, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,21 @@ router = APIRouter(tags=["City Pages"])
 
 BASE_URL = "https://tradecall.in"
 PAGE_SIZE = 15
+
+
+def pagination_redirect_url(base_path: str, total_pages: int) -> str:
+    """Target URL when a requested page number exceeds total_pages."""
+    return f"{BASE_URL}{base_path}" if total_pages <= 1 else f"{BASE_URL}{base_path}?page={total_pages}"
+
+
+def build_not_found_html(base_html: str, title: str = "404 - Page Not Found | TradeCall India", body_html: Optional[str] = None) -> str:
+    """Renders an HTML 404 shell with noindex, follow and no canonical tag."""
+    html = re.sub(r"<title>.*?</title>", f"<title>{html_lib.escape(title)}</title>", base_html, count=1, flags=re.DOTALL)
+    html = set_or_replace_meta(html, "name", "robots", "noindex, follow")
+    html = re.sub(r'<link\b[^>]*\brel=["\']canonical["\'][^>]*>', '', html, flags=re.IGNORECASE)
+    if body_html is not None:
+        html = re.sub(r'<div\s+id=["\']root["\'][^>]*>.*?</div>', f'<div id="root">{body_html}</div>', html, count=1, flags=re.DOTALL)
+    return html
 
 
 def format_price(val: Optional[float]) -> str:
@@ -458,17 +473,7 @@ def get_city_properties_page(
     base_html = load_base_index_html()
 
     if not city_name:
-        # Unknown city -> 404 status
-        not_found_html = re.sub(
-            r"<title>.*?</title>",
-            "<title>404 - Page Not Found | TradeCall India</title>",
-            base_html,
-            count=1,
-            flags=re.DOTALL
-        )
-        not_found_html = set_or_replace_meta(not_found_html, "name", "robots", "noindex, follow")
-        not_found_html = re.sub(r'<link\b[^>]*\brel=["\']canonical["\'][^>]*>', '', not_found_html, flags=re.IGNORECASE)
-        return HTMLResponse(content=not_found_html, status_code=status.HTTP_404_NOT_FOUND, media_type="text/html")
+        return HTMLResponse(content=build_not_found_html(base_html), status_code=status.HTTP_404_NOT_FOUND, media_type="text/html")
 
     norm_slug = slugify_city(city_slug)
     matched_listings = get_city_approved_listings(norm_slug, city_name, db)
@@ -477,18 +482,9 @@ def get_city_properties_page(
 
     total_pages = max(1, math.ceil(total_listings / PAGE_SIZE))
 
-    # page > total_pages (and total > 0) -> 404 + noindex
-    if page > total_pages and total_listings > 0:
-        not_found_html = re.sub(
-            r"<title>.*?</title>",
-            f"<title>Page {page} Not Found - Properties in {html_lib.escape(city_name)} | TradeCall India</title>",
-            base_html,
-            count=1,
-            flags=re.DOTALL
-        )
-        not_found_html = set_or_replace_meta(not_found_html, "name", "robots", "noindex, follow")
-        not_found_html = re.sub(r'<link\b[^>]*\brel=["\']canonical["\'][^>]*>', '', not_found_html, flags=re.IGNORECASE)
-        return HTMLResponse(content=not_found_html, status_code=status.HTTP_404_NOT_FOUND, media_type="text/html")
+    # 302 (not 301) so crawlers don't cache the cap if more listings are approved later
+    if page > total_pages:
+        return RedirectResponse(url=pagination_redirect_url(f"/properties/{norm_slug}", total_pages), status_code=status.HTTP_302_FOUND)
 
     # Page slice
     start_idx = (page - 1) * PAGE_SIZE
@@ -1076,7 +1072,17 @@ def get_sub_locality_properties_page(
 
     city_name = get_city_display_name(clean_city, db=db)
     if not city_name:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="City Not Found")
+        base_html = load_base_index_html()
+        body = """<main style="padding: 40px 20px; text-align: center;">
+          <h1>Page Not Found</h1>
+          <p>The page you requested could not be found.</p>
+          <p><a href="/">TradeCall Home</a> | <a href="/cities">Browse City Hubs</a></p>
+        </main>"""
+        return HTMLResponse(
+            content=build_not_found_html(base_html, body_html=body),
+            status_code=status.HTTP_404_NOT_FOUND,
+            media_type="text/html",
+        )
 
     matched_listings, locality_name = get_locality_approved_listings(clean_city, city_name, clean_loc, db)
     total_listings = len(matched_listings)
@@ -1088,15 +1094,11 @@ def get_sub_locality_properties_page(
           <p>There are currently no active listings in {html_lib.escape(locality_name)}, {html_lib.escape(city_name)}. Explore verified properties across {html_lib.escape(city_name)}.</p>
           <p><a href="/properties/{clean_city}">Browse All Properties in {html_lib.escape(city_name)}</a></p>
         </main>"""
-        rendered = re.sub(
-            r"<title>.*?</title>",
-            f"<title>Properties in {html_lib.escape(locality_name)}, {html_lib.escape(city_name)} | TradeCall India</title>",
+        rendered = build_not_found_html(
             base_html,
-            count=1,
-            flags=re.DOTALL
+            title=f"Properties in {locality_name}, {city_name} | TradeCall India",
+            body_html=body,
         )
-        rendered = set_or_replace_meta(rendered, "name", "robots", "noindex, follow")
-        rendered = re.sub(r'<div\s+id=["\']root["\'][^>]*>.*?</div>', f'<div id="root">{body}</div>', rendered, count=1, flags=re.DOTALL)
         return HTMLResponse(content=rendered, status_code=status.HTTP_404_NOT_FOUND)
 
     # Thin pages (fewer than MIN_LOCALITY_LISTINGS) and typed addresses ("near X school") are noindex; they stay crawlable

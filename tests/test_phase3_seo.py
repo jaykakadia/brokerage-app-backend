@@ -112,6 +112,25 @@ def test_sub_locality_empty_returns_404(client: TestClient, db_session: Session)
     assert "noindex" in res.text
 
 
+def test_seo_404_fixes(client: TestClient, db_session: Session):
+    """Out-of-range city pagination, /post-a-listing redirect, and truncated 2-segment URLs."""
+    # /post-a-listing -> 301 to /post-listing
+    post_redir = client.get("/post-a-listing", follow_redirects=False)
+    assert post_redir.status_code == 301
+    assert post_redir.headers["location"] == "https://tradecall.in/post-listing"
+
+    # Out-of-range city pagination -> 302 to valid page (page 1 when <= 15 listings)
+    page_redir = client.get("/properties/palwal?page=26", follow_redirects=False)
+    assert page_redir.status_code == 302
+    assert page_redir.headers["location"] == "https://tradecall.in/properties/palwal"
+
+    # Unknown 2-segment URL returns HTML 404 (not raw JSON)
+    bad_slug = client.get("/village-sihol/plot-for-sale-in-")
+    assert bad_slug.status_code == 404
+    assert "text/html" in bad_slug.headers["content-type"]
+    assert "noindex" in bad_slug.text
+
+
 def test_hindi_pilot_hub_palwal(client: TestClient, db_session: Session):
     """Hindi hub /hi/properties/palwal renders natural Hindi, hreflang, and schemas."""
     user = User(

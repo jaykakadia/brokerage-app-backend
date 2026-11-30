@@ -91,10 +91,12 @@ def test_thin_unknown_and_filtered_type_hubs_are_not_indexable(client: TestClien
     # Filter parameters never create indexable duplicates
     filtered = client.get("/properties/palwal/plots?minPrice=100")
     assert '<meta name="robots" content="noindex, follow" />' in filtered.text
-    # Unknown type or city, or a page past the end
+    # Unknown type or city -> 404; page past the end -> 302 to last valid page
     assert client.get("/properties/palwal/castles").status_code == 404
     assert client.get("/properties/atlantis/plots").status_code == 404
-    assert client.get("/properties/palwal/plots?page=9").status_code == 404
+    past_end = client.get("/properties/palwal/plots?page=9", follow_redirects=False)
+    assert past_end.status_code == 302
+    assert past_end.headers["location"] == "https://tradecall.in/properties/palwal/plots"
 
 
 def test_type_hubs_api_sitemap_and_internal_links(client: TestClient, db_session: Session):

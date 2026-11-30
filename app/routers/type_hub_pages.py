@@ -11,7 +11,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.cities import get_city_display_name, slugify_city
@@ -31,9 +31,11 @@ from app.core.type_hubs import (
 from app.routers.city_pages import (
     BASE_URL,
     PAGE_SIZE,
+    build_not_found_html,
     compute_price_stats,
     format_price,
     load_base_index_html,
+    pagination_redirect_url,
     set_or_replace_canonical,
     set_or_replace_meta,
     set_or_replace_rel_links,
@@ -55,10 +57,7 @@ _CHECKS: Dict[str, str] = {
 
 
 def _not_found(base_html: str, title: str) -> HTMLResponse:
-    html = re.sub(r"<title>.*?</title>", f"<title>{html_lib.escape(title)}</title>", base_html, count=1, flags=re.DOTALL)
-    html = set_or_replace_meta(html, "name", "robots", "noindex, follow")
-    html = re.sub(r'<link\b[^>]*\brel=["\']canonical["\'][^>]*>', "", html, flags=re.IGNORECASE)
-    return HTMLResponse(content=html, status_code=status.HTTP_404_NOT_FOUND, media_type="text/html")
+    return HTMLResponse(content=build_not_found_html(base_html, title), status_code=status.HTTP_404_NOT_FOUND, media_type="text/html")
 
 
 def get_city_seller_listings(city_slug: str, db: Session) -> List[Any]:
@@ -264,7 +263,7 @@ def get_type_hub_page(
     total = data["total"]
     total_pages = max(1, math.ceil(total / PAGE_SIZE))
     if page > total_pages:
-        return _not_found(base_html, f"Page {page} Not Found - {name} in {city_name} | TradeCall India")
+        return RedirectResponse(url=pagination_redirect_url(path, total_pages), status_code=status.HTTP_302_FOUND)
 
     page_listings = listings[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     page_suffix = f" - Page {page}" if page > 1 else ""

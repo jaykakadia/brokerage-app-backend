@@ -769,6 +769,11 @@ def get_advertise_page():
     return HTMLResponse(content=rendered, status_code=status.HTTP_200_OK)
 
 
+@router.api_route("/post-a-listing", methods=["GET", "HEAD"])
+def redirect_post_a_listing():
+    return RedirectResponse(url=f"{BASE_URL}/post-listing", status_code=status.HTTP_301_MOVED_PERMANENTLY)
+
+
 @router.api_route("/post-listing", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/register", methods=["GET", "HEAD"], response_class=HTMLResponse)
 @router.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
