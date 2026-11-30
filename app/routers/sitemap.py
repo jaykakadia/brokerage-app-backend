@@ -227,7 +227,15 @@ def get_hubs_sitemap_urls(db: Session) -> List[Dict[str, Optional[str]]]:
 
 def get_listings_sitemap_urls(db: Session) -> List[Dict[str, Optional[str]]]:
     listings = (
-        db.query(Listing)
+        db.query(
+            Listing.id,
+            Listing.title,
+            Listing.description,
+            Listing.location,
+            Listing.form_data,
+            Listing.updated_at,
+            Listing.created_at,
+        )
         .filter(Listing.status == "approved")
         .order_by(Listing.id.desc())
         .all()
