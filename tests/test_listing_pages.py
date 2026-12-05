@@ -283,3 +283,63 @@ def test_non_residential_listings_do_not_inject_bhk(db_session: Session):
     )
     flat_title = compute_listing_seo_title(flat_listing, db_session)
     assert "3BHK Flat for Sale in Tarang Residency, Palwal - ₹ 83.35 Lac | TradeCall India" == flat_title
+
+
+def test_trailing_quot_junk_redirects_and_two_part_city_location(client: TestClient, db_session: Session):
+    from app.routers.listing_pages import parse_listing_id
+    from app.routers.public_pages import _extract_biz_city
+
+    user = User(
+        email="quot_city_test@tradecall.in",
+        password_hash="fakehashedpassword",
+        name="City Test Owner",
+        phone="9999999977",
+        role="owner",
+        status="active",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    listing = Listing(
+        user_id=user.id,
+        title="Commercial Property for Sale in NIT 5, Faridabad",
+        location="Palwal, Haryana",
+        price=5500000.0,
+        owner_name="City Test Owner",
+        status="approved",
+        form_data={"propType": "commercial", "forWhat": "sale"},
+    )
+    db_session.add(listing)
+    db_session.commit()
+    db_session.refresh(listing)
+
+    assert parse_listing_id(f"TC011P-{listing.id}&quot") == listing.id
+    assert parse_listing_id(f"TC011P-{listing.id}&quot;") == listing.id
+    assert parse_listing_id(f'TC011P-{listing.id}"') == listing.id
+    assert parse_listing_id(f"TC011P-{listing.id})") == listing.id
+    assert parse_listing_id(f"TC011P-{listing.id}abc") is None
+    assert parse_listing_id(f"TC011P-{listing.id}&quotabc") is None
+
+    canonical = f"https://tradecall.in/palwal/commercial-property-for-sale-in-nit-5-faridabad/TC011P-{listing.id}"
+    for suffix in ("&quot", "&quot;", '"', ")"):
+        redir = client.get(
+            f"/palwal/commercial-property-for-sale-in-nit-5-faridabad/TC011P-{listing.id}{suffix}",
+            follow_redirects=False,
+        )
+        assert redir.status_code == 301
+        assert redir.headers["location"] == canonical
+
+    bad_alpha = client.get(
+        f"/palwal/commercial-property-for-sale-in-nit-5-faridabad/TC011P-{listing.id}abc",
+        follow_redirects=False,
+    )
+    assert bad_alpha.status_code == 410
+
+    # 2-part "Palwal, Haryana" location resolves city=Palwal (not Haryana)
+    page_res = client.get(f"/palwal/commercial-property-for-sale-in-nit-5-faridabad/TC011P-{listing.id}")
+    assert page_res.status_code == 200
+    assert 'href="/properties/palwal"' in page_res.text
+    assert "/properties/haryana" not in page_res.text
+    assert "/haryana/palwal" not in page_res.text
+    assert _extract_biz_city(listing) == "Palwal"

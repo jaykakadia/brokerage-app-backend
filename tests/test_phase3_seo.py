@@ -104,6 +104,10 @@ def test_sub_locality_hub_page(client: TestClient, db_session: Session):
     assert "₹ 45 Lac" in html
     assert "₹ 75 Lac" in html
 
+    # Sub-locality buyer guide link must match seed_blog_guides.py permalink
+    assert 'href="/blog/how-to-check-plot-approvals-registry-documents-in-haryana"' in html
+    assert "how-to-check-plot-approvals-and-registry-documents-in-haryana" not in html
+
 
 def test_sub_locality_empty_returns_404(client: TestClient, db_session: Session):
     """Sub-locality with 0 listings returns 404 status."""

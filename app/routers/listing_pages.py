@@ -32,6 +32,13 @@ def parse_listing_id(raw_id: str) -> Optional[int]:
         val = val[7:]
     elif upper.startswith("TC-"):
         val = val[3:]
+    # Strip trailing HTML-entity/punctuation junk (e.g. &quot, &quot;, ", ), .) while rejecting alphanumeric suffixes
+    val = re.sub(
+        r"(?:&(?:quot|amp|lt|gt|apos|#\d+|#x[0-9a-f]+);?|[\"'\)\]\.,;>])+$",
+        "",
+        val,
+        flags=re.IGNORECASE,
+    ).strip()
     return int(val) if val.isdigit() else None
 
 
@@ -55,9 +62,7 @@ def _listing_city(location: Optional[str], form_data: Dict[str, Any]) -> str:
         parts = [p.strip() for p in location.split(",") if p.strip()]
         if len(parts) >= 3:
             city = parts[-2]
-        elif len(parts) == 2:
-            city = parts[1]
-        elif len(parts) == 1:
+        elif parts:
             city = parts[0]
     return city or "Palwal"
 
@@ -267,11 +272,10 @@ def build_listing_html(listing: Listing, base_html: str, db: Session) -> str:
             if len(parts) >= 3:
                 locality = locality or parts[0]
                 city = city or parts[-2]
-            elif len(parts) == 2:
-                locality = locality or parts[0]
-                city = city or parts[1]
-            elif len(parts) == 1:
+            elif parts:
                 city = city or parts[0]
+                if parts[0].lower() != city.lower():
+                    locality = locality or parts[0]
     city = city or "Palwal"
     locality = locality or city
     city_slug = slugify_city(city) or "palwal"

@@ -338,9 +338,7 @@ def _extract_biz_city(listing: Listing) -> str:
         parts = [p.strip() for p in listing.location.split(",") if p.strip()]
         if len(parts) >= 3:
             return parts[-2]
-        elif len(parts) == 2:
-            return parts[1]
-        elif len(parts) == 1:
+        if parts:
             return parts[0]
     return "Palwal"
 

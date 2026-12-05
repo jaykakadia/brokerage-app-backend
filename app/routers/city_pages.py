@@ -1261,7 +1261,7 @@ def get_sub_locality_properties_page(
           <h2>Buyer Resources & Guides</h2>
           <ul>
             <li><a href="/blog/how-to-choose-suitable-residential-locality-in-palwal">Guide to Choosing Residential Localities in Palwal</a></li>
-            <li><a href="/blog/how-to-check-plot-approvals-and-registry-documents-in-haryana">How to Check Plot Approvals & Registry in Haryana</a></li>
+            <li><a href="/blog/how-to-check-plot-approvals-registry-documents-in-haryana">How to Check Plot Approvals & Registry in Haryana</a></li>
             <li><a href="/blog/property-registration-and-purchase-costs-in-haryana">Haryana Stamp Duty and Registration Charges Explained</a></li>
           </ul>
         </section>
