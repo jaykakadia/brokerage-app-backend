@@ -113,6 +113,11 @@ def setup_test_environment():
 
 @pytest.fixture(scope="function")
 def db_session() -> Generator[Session, None, None]:
+    from app.routers.sitemap import clear_sitemap_cache
+    from app.core.type_hubs import clear_type_hub_cache
+
+    clear_sitemap_cache()
+    clear_type_hub_cache()
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()
     try:

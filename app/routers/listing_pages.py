@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.core.dependencies import get_db
 from app.db.models.listing import Listing
 from app.core.cities import slugify_city, slugify_locality
-from app.core.validation_rules import is_buyer_requirement, is_thin_business
+from app.core.validation_rules import is_buyer_requirement, is_thin_business, is_business_listing
+from app.core.seo_routes import KNOWN_DELETED_LISTING_IDS, RESERVED_LISTING_PREFIXES
 from app.routers.city_pages import load_base_index_html, set_or_replace_canonical, set_or_replace_meta
 from app.routers.sitemap import get_listing_path
 from app.core.type_hubs import TYPE_HUBS, TYPE_TO_HUB_SLUG, canonical_prop_type, listing_display_title
@@ -18,8 +19,6 @@ from app.core.type_hubs import TYPE_HUBS, TYPE_TO_HUB_SLUG, canonical_prop_type,
 router = APIRouter(tags=["Listing Share Pages"])
 
 BASE_URL = "https://tradecall.in"
-
-KNOWN_DELETED_LISTING_IDS = {49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 93, 95, 96, 97, 172, 227}
 
 
 def parse_listing_id(raw_id: str) -> Optional[int]:
@@ -107,7 +106,7 @@ def compute_base_seo_title(listing: Any) -> str:
 
     # Business listings
     b_name = form_data.get("businessName") or form_data.get("name")
-    is_business = form_data.get("kind") == "business" or bool(b_name and not form_data.get("propType") and not price)
+    is_business = is_business_listing(form_data, price)
     if is_business:
         location = getattr(listing, "location", "") or ""
         city = _listing_city(location, form_data) or "Palwal"
@@ -286,7 +285,7 @@ def build_listing_html(listing: Listing, base_html: str, db: Session) -> str:
     # Check if business listing or real estate
     b_name = form_data.get("businessName") or form_data.get("name")
     is_business = False
-    if form_data.get("kind") == "business" or (b_name and not form_data.get("propType") and not listing.price):
+    if is_business_listing(form_data, listing.price):
         is_business = True
 
     cat_name = _extract_primary_business_category(listing, form_data)
@@ -677,7 +676,7 @@ def get_listing_page_by_id(listing_id: str, request: Request, db: Session = Depe
         return HTMLResponse(content=build_404_html(base_html), status_code=status.HTTP_404_NOT_FOUND)
 
     # 3. status != "approved" -> 410 + noindex
-    if listing.status != "approved":
+    if listing.is_deleted or listing.status != "approved":
         return HTMLResponse(content=build_410_html(base_html), status_code=status.HTTP_410_GONE)
 
     # 4. Compare request path with canonical_path; redirect if different
@@ -699,12 +698,7 @@ def get_listing_page_by_slug(city_slug: str, title_slug: str, unique_code: str, 
         return get_hindi_city_properties_page(city_slug=unique_code, request=request, db=db)
 
     # Guard against non-listing routes
-    if city_slug.lower() in {
-        "api", "uploads", "assets", "static", "docs", "redoc", "openapi.json",
-        "sitemap", "properties", "pages", "blog", "search", "about", "contact",
-        "cities", "business-directory", "businesses", "privacy", "terms-of-use",
-        "advertise", "post-listing", "faq", "faqs"
-    }:
+    if city_slug.lower() in RESERVED_LISTING_PREFIXES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
     base_html = load_base_index_html()
@@ -720,7 +714,7 @@ def get_listing_page_by_slug(city_slug: str, title_slug: str, unique_code: str, 
         return HTMLResponse(content=build_404_html(base_html), status_code=status.HTTP_404_NOT_FOUND)
 
     # 3. status != "approved" -> 410 + noindex
-    if listing.status != "approved":
+    if listing.is_deleted or listing.status != "approved":
         return HTMLResponse(content=build_410_html(base_html), status_code=status.HTTP_410_GONE)
 
     # 4. Compare request path with canonical_path; redirect if different

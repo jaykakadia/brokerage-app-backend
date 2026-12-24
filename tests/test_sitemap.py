@@ -158,3 +158,125 @@ def test_city_properties_seo_route(client: TestClient, db_session):
 
     head_unknown = client.head("/properties/unknown-invalid-city-xyz")
     assert head_unknown.status_code == 404
+
+
+def _sitemap_entries(response):
+    assert response.status_code == 200
+    root = ET.fromstring(response.text)
+    ns = {"ns": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    return {
+        node.find("ns:loc", ns).text: node.findtext("ns:lastmod", namespaces=ns)
+        for node in root.findall("ns:url", ns)
+    }
+
+
+def test_business_sitemap_partitions_and_filters_inventory(db_session, client, test_user):
+    def add(listing_id, title, **kwargs):
+        values = dict(
+            id=listing_id, title=title, location="Palwal, Haryana",
+            status="approved", owner_name="Owner", user_id=test_user.id,
+            price=0, created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            updated_at=datetime(2026, 2, 3, tzinfo=timezone.utc),
+        )
+        values.update(kwargs)
+        listing = Listing(**values)
+        db_session.add(listing)
+        return listing
+
+    property_listing = add(1001, "Flat for Sale", price=2500000, form_data={"kind": "owner", "propType": "flat"})
+    business = add(1002, "Palwal Real Estate", form_data={"kind": "business", "city": "Palwal", "mobile": "9999999999"})
+    legacy_business = add(1003, "Legacy Broker", form_data={"businessName": "Legacy Broker", "website": "https://example.com"})
+    add(1004, "Thin Broker", form_data={"kind": "business"})
+    deleted = add(1005, "Deleted Property", is_deleted=True)
+    add(1006, "Suspended Property", status="suspended")
+    add(1007, "Buyer Requirement", form_data={"kind": "buyer"})
+    blocked = add(49, "Removed Historic Listing")
+    add(1008, "Reserved Route", location="blog")
+    add(1009, "Header Noindex Route", location="admin-area")
+    db_session.commit()
+
+    index = client.get("/sitemap_index.xml")
+    assert "https://tradecall.in/sitemap-businesses.xml" in index.text
+    properties = _sitemap_entries(client.get("/sitemap-listings-1.xml"))
+    businesses = _sitemap_entries(client.get("/sitemap-businesses.xml"))
+    assert set(properties).isdisjoint(businesses)
+
+    def url(listing):
+        return "https://tradecall.in" + get_listing_path(
+            listing.id, listing.title, listing.location, listing.form_data
+        )
+
+    assert properties == {url(property_listing): "2026-02-03"}
+    assert businesses == {url(business): "2026-02-03", url(legacy_business): "2026-02-03"}
+    assert _sitemap_entries(client.get("/sitemap-1.xml")) == properties
+    assert _sitemap_entries(client.get("/api/v1/sitemap-businesses.xml")) == businesses
+    for loc in [*properties, *businesses]:
+        page = client.get(loc.removeprefix("https://tradecall.in"), follow_redirects=False)
+        assert page.status_code == 200
+        assert '<meta name="robots" content="index, follow"' in page.text
+        assert f'href="{loc}"' in page.text
+    for item in (deleted, blocked):
+        assert client.get(url(item).removeprefix("https://tradecall.in")).status_code == 410
+
+    hubs = _sitemap_entries(client.get("/sitemap-hubs.xml"))
+    assert "https://tradecall.in/business-directory/palwal/property-dealers" in hubs
+    assert "https://tradecall.in/business-directory/noida/property-dealers" not in hubs
+    assert "https://tradecall.in/properties/palwal" not in hubs
+
+
+def test_independent_sitemap_chunks_and_cache_snapshot(db_session, client, test_user, monkeypatch):
+    from app.routers import sitemap
+    monkeypatch.setattr(sitemap, "MAX_URLS_PER_SITEMAP", 2)
+    for i in range(3):
+        for group in ("property", "business"):
+            db_session.add(Listing(
+                user_id=test_user.id, title=f"{group} {i}", location="Palwal, Haryana",
+                status="approved", price=100000 if group == "property" else 0,
+                owner_name="Owner",
+                form_data={"kind": group, "phone": "9999999999"},
+            ))
+    db_session.commit()
+
+    index = client.get("/sitemap_index.xml").text
+    assert "/sitemap-listings-2.xml" in index
+    assert "/sitemap-businesses-2.xml" in index
+    assert "/sitemap-listings-3.xml" not in index
+    assert "/sitemap-businesses-3.xml" not in index
+    for group_path in ("sitemap-listings-1.xml", "sitemap-listings-2.xml", "sitemap-businesses.xml", "sitemap-businesses-2.xml"):
+        assert client.head(f"/{group_path}").status_code == 200
+    paths = ("/sitemap-listings-1.xml", "/sitemap-listings-2.xml", "/sitemap-businesses.xml", "/sitemap-businesses-2.xml")
+    parts = [_sitemap_entries(client.get(path)) for path in paths]
+    assert [len(part) for part in parts] == [2, 1, 2, 1]
+    assert len(set().union(*parts)) == 6
+    assert client.get("/sitemap-businesses-3.xml").status_code == 404
+    assert client.get("/sitemap-businesses-0.xml").status_code == 404
+    assert client.get("/sitemap-listings-².xml").status_code == 404
+
+    # Index and all child chunks share one inventory snapshot until expiry.
+    db_session.query(Listing).filter(Listing.title == "property 0").update({"is_deleted": True})
+    db_session.commit()
+    assert _sitemap_entries(client.get("/sitemap-listings-2.xml")) == parts[1]
+    sitemap.clear_sitemap_cache()
+    assert "/sitemap-listings-2.xml" not in client.get("/sitemap_index.xml").text
+    assert client.get("/sitemap-listings-2.xml").status_code == 404
+
+
+def test_blog_sitemap_excludes_deleted_drafts_and_noncanonical_slugs(db_session, client):
+    for slug, status, deleted in [
+        ("published-guide", "published", False),
+        ("deleted-guide", "published", True),
+        ("draft-guide", "draft", False),
+        ("Mixed-Case", "published", False),
+        ("bad/path", "published", False),
+    ]:
+        db_session.add(Blog(
+            title=slug, permalink=slug, content="A useful article.",
+            status=status, is_deleted=deleted,
+            updated_at=datetime(2026, 2, 3, tzinfo=timezone.utc),
+        ))
+    db_session.commit()
+    entries = _sitemap_entries(client.get("/sitemap-blog.xml"))
+    assert entries == {"https://tradecall.in/blog/published-guide": "2026-02-03"}
+    assert client.get("/blog/deleted-guide").status_code == 404
+    assert client.get("/blog/draft-guide").status_code == 404
+    assert client.get("/blog/published-guide").status_code == 200

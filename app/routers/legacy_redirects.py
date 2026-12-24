@@ -69,7 +69,7 @@ def legacy_blog_detail(
             clean_s = candidate_slug.strip().lower()
             blog = db.query(Blog).filter(Blog.permalink == clean_s).first()
 
-    if blog and blog.status in ("published", "publish") and blog.permalink:
+    if blog and not blog.is_deleted and blog.status in ("published", "publish") and blog.permalink:
         target_url = f"{BASE_URL}/blog/{blog.permalink}"
         return RedirectResponse(url=target_url, status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
