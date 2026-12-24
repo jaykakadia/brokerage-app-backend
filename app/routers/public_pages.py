@@ -13,6 +13,8 @@ from app.db.models.listing import Listing
 from app.core.cities import MIN_HUB_LISTINGS, TOP_CITIES, get_city_display_name, slugify_city
 from app.routers.city_pages import load_base_index_html, set_or_replace_canonical, set_or_replace_meta, get_active_cities_summary
 from app.routers.sitemap import get_listing_path
+from app.core.seo_routes import KNOWN_DELETED_LISTING_IDS
+from app.core.validation_rules import is_business_listing
 
 router = APIRouter(tags=["Public Pages SSR"])
 catch_all_router = APIRouter(tags=["Catch-All 404"])
@@ -390,14 +392,14 @@ def _render_business_directory_ssr(
     # Query all approved business listings
     all_approved = (
         db.query(Listing)
-        .filter(Listing.status == "approved")
+        .filter(Listing.status == "approved", Listing.is_deleted.is_(False), Listing.id.notin_(KNOWN_DELETED_LISTING_IDS))
         .order_by(Listing.is_featured.desc(), Listing.id.desc())
         .all()
     )
     businesses: List[Listing] = []
     for item in all_approved:
         fd = item.form_data if isinstance(item.form_data, dict) else {}
-        if fd.get("kind") == "business" or (fd.get("businessName") and not fd.get("propType") and not item.price):
+        if is_business_listing(fd, item.price):
             businesses.append(item)
 
     # Filter by city and category if requested
@@ -589,7 +591,7 @@ def get_blog_index_page(db: Session = Depends(get_db)):
 
     blogs = (
         db.query(Blog)
-        .filter(Blog.status.in_(["published", "publish"]))
+        .filter(Blog.is_deleted.is_(False), Blog.status.in_(["published", "publish"]))
         .order_by(Blog.id.desc())
         .limit(20)
         .all()
@@ -629,6 +631,7 @@ def get_blog_detail_page(slug: str, db: Session = Depends(get_db)):
 
     blog = db.query(Blog).filter(
         Blog.permalink == clean_slug,
+        Blog.is_deleted.is_(False),
         Blog.status.in_(["published", "publish"])
     ).first()
 

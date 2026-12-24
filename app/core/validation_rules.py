@@ -253,6 +253,9 @@ def is_buyer_requirement(listing_or_title: Any, form_data: Optional[Dict[str, An
         title = str(listing_or_title or "")
         fd = form_data or {}
 
+    if not isinstance(fd, dict):
+        fd = {}
+
     if fd.get("kind") == "buyer" or fd.get("posterRole") == "real_buyer":
         return True
     if fd.get("forWhat") == "buyer":
@@ -272,6 +275,14 @@ def is_buyer_requirement(listing_or_title: Any, form_data: Optional[Dict[str, An
     return False
 
 
+def is_business_listing(form_data: Any, price: Any = None) -> bool:
+    """Use the same legacy business detection as the public listing renderer."""
+    fd = form_data if isinstance(form_data, dict) else {}
+    return fd.get("kind") == "business" or bool(
+        (fd.get("businessName") or fd.get("name")) and not fd.get("propType") and not price
+    )
+
+
 def is_thin_business(listing: Any) -> bool:
     """
     Determines if a business listing is 'thin' (lacks description and useful details).
@@ -281,12 +292,13 @@ def is_thin_business(listing: Any) -> bool:
     if isinstance(listing, dict):
         fd = listing.get("form_data") or {}
         desc = (listing.get("description") or "").strip()
+        price = listing.get("price")
     else:
         fd = getattr(listing, "form_data", None) or {}
         desc = (getattr(listing, "description", None) or "").strip()
+        price = getattr(listing, "price", None)
 
-    is_biz = fd.get("kind") == "business" or bool(fd.get("businessName") and not fd.get("propType"))
-    if not is_biz:
+    if not is_business_listing(fd, price):
         return False
 
     has_phone = bool(fd.get("mobile") or fd.get("phone") or fd.get("whatsapp"))

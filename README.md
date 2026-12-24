@@ -177,3 +177,27 @@ docker compose exec backend alembic upgrade head
 - Set `SMTP_MOCK=false` and `CASHFREE_MOCK=false` only after valid credentials are configured. Set `CASHFREE_ENVIRONMENT=production` for live payments, and point the Cashfree dashboard webhook at `/api/v1/payments/webhook`.
 - Persist uploaded media outside ephemeral container storage and include it in backup/retention plans.
 - Keep `.env`, payment secrets, and mail credentials out of Git and logs.
+
+### XML sitemaps
+
+Keep the existing submission URL `https://tradecall.in/sitemap_index.xml`
+(and its `/sitemap.xml` alias). The backend generates it and the child XML
+from the database. There is no need to upload static XML into the frontend.
+
+- `/sitemap-pages.xml`: curated public pages
+- `/sitemap-hubs.xml`: populated, eligible city, locality, property-type and curated directory hubs
+- `/sitemap-listings-1.xml` (additional numbered chunks when needed): eligible property detail pages
+- `/sitemap-businesses.xml` (then `/sitemap-businesses-2.xml`, etc.): eligible business profiles, included in the index when nonempty
+- `/sitemap-blog.xml`: published, non-deleted article detail pages
+
+The existing numbered `/sitemap-N.xml` aliases remain available for property
+chunks. Property and business groups are mutually exclusive and share the
+same cached inventory for the existing one-hour TTL. Listing and article
+dates use database timestamps; aggregated hub dates are omitted. All
+advertised detail URLs retain their existing canonical paths.
+
+For local verification, run `python -m pytest tests/test_sitemap.py tests/test_locality_pages.py tests/test_type_hub_pages.py`
+against the isolated test database. After a staging deployment, check each
+child listed in the index and sample its canonical URLs for direct HTTP 200,
+indexable robots metadata and matching canonical tags. Do not submit a
+staging sitemap to Google Search Console.

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from app.core.config import settings
+from app.core.seo_routes import PRIVATE_PAGE_PREFIXES
 from app.routers.auth import router as auth_router
 from app.routers.users import router as users_router
 from app.routers.listings import router as listings_router
@@ -58,7 +59,7 @@ async def add_x_robots_tag_middleware(request: Request, call_next):
     path = request.url.path.lower()
     if path.startswith("/api"):
         response.headers["X-Robots-Tag"] = "noindex"
-    elif any(path.startswith(p) for p in ["/admin", "/adminpanel", "/admin-panel", "/admin-login", "/dashboard", "/account", "/login", "/register"]):
+    elif path.startswith(PRIVATE_PAGE_PREFIXES):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
 

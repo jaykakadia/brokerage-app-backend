@@ -15,6 +15,7 @@ from app.db.models.listing import Listing
 from app.db.models.page_metadata import PageMetadata
 from app.core.cities import get_city_display_name, slugify_city, MIN_HUB_LISTINGS, MIN_LOCALITY_LISTINGS, is_indexable_locality_slug
 from app.routers.sitemap import get_listing_path
+from app.core.seo_routes import KNOWN_DELETED_LISTING_IDS, RESERVED_LOCALITY_SEGMENTS
 from app.core.type_hubs import MIN_TYPE_HUB_LISTINGS, compute_type_hub_counts, listing_display_title
 
 router = APIRouter(tags=["City Pages"])
@@ -161,7 +162,7 @@ def get_city_approved_listings(city_slug: str, city_name: str, db: Session) -> L
 
     all_approved = (
         db.query(Listing)
-        .filter(Listing.status == "approved")
+        .filter(Listing.status == "approved", Listing.is_deleted.is_(False), Listing.id.notin_(KNOWN_DELETED_LISTING_IDS))
         .order_by(Listing.is_featured.desc(), Listing.id.desc())
         .all()
     )
@@ -194,6 +195,8 @@ def get_active_cities_summary(db: Session) -> List[Dict[str, Any]]:
         db.query(Listing.location, Listing.form_data)
         .filter(
             Listing.status == "approved",
+            Listing.is_deleted.is_(False),
+            Listing.id.notin_(KNOWN_DELETED_LISTING_IDS),
             or_(
                 func.json_extract_path_text(Listing.form_data, "kind") != "business",
                 func.json_extract_path_text(Listing.form_data, "kind").is_(None)
@@ -392,7 +395,7 @@ def get_home_page(db: Session = Depends(get_db)):
     # 7. Gather latest approved listings
     latest_listings = (
         db.query(Listing)
-        .filter(Listing.status == "approved")
+        .filter(Listing.status == "approved", Listing.is_deleted.is_(False), Listing.id.notin_(KNOWN_DELETED_LISTING_IDS))
         .order_by(Listing.id.desc())
         .limit(10)
         .all()
@@ -1003,12 +1006,7 @@ def get_hindi_city_properties_page(
 # SUB-LOCALITY LANDING PAGES (I-27)
 # ==============================================================================
 
-RESERVED_CITY_PATHS = {
-    "api", "assets", "uploads", "static", "properties", "listing", "blog",
-    "about", "contact", "cities", "business-directory", "privacy", "privacy-policy",
-    "terms", "terms-of-use", "advertise", "post-listing", "login", "register",
-    "admin", "hi", "health", "sitemap", "favicon.ico", "robots.txt"
-}
+RESERVED_CITY_PATHS = RESERVED_LOCALITY_SEGMENTS
 
 
 def slugify_locality(text: Optional[str]) -> str:

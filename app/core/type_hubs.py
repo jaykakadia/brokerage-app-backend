@@ -8,6 +8,7 @@ has at least MIN_TYPE_HUB_LISTINGS approved listings of that type.
 import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
+from app.core.seo_routes import KNOWN_DELETED_LISTING_IDS
 
 # Minimum approved listings of one type in one city for its hub to be indexable / in the sitemap
 MIN_TYPE_HUB_LISTINGS: int = 3
@@ -165,7 +166,7 @@ def approved_seller_rows(db) -> List[Any]:
         return _seller_rows_cache["data"]
     rows = (
         db.query(Listing.id, Listing.title, Listing.location, Listing.price, Listing.form_data)
-        .filter(Listing.status == "approved")
+        .filter(Listing.status == "approved", Listing.is_deleted.is_(False), Listing.id.notin_(KNOWN_DELETED_LISTING_IDS))
         .order_by(Listing.is_featured.desc(), Listing.id.desc())
         .all()
     )
@@ -189,7 +190,7 @@ def compute_type_hub_counts(db) -> List[Dict[str, Any]]:
     if _hub_counts_cache["data"] is not None and now - _hub_counts_cache["timestamp"] < HUB_COUNTS_TTL_SECONDS:
         return _hub_counts_cache["data"]
 
-    rows = db.query(Listing.location, Listing.form_data).filter(Listing.status == "approved").all()
+    rows = db.query(Listing.location, Listing.form_data).filter(Listing.status == "approved", Listing.is_deleted.is_(False), Listing.id.notin_(KNOWN_DELETED_LISTING_IDS)).all()
     counts: Dict[tuple, int] = defaultdict(int)
     for location, form_data in rows:
         if not isinstance(form_data, dict) or form_data.get("kind") in ("business", "buyer"):
