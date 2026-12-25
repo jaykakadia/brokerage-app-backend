@@ -280,3 +280,20 @@ def test_blog_sitemap_excludes_deleted_drafts_and_noncanonical_slugs(db_session,
     assert client.get("/blog/deleted-guide").status_code == 404
     assert client.get("/blog/draft-guide").status_code == 404
     assert client.get("/blog/published-guide").status_code == 200
+
+
+def test_seo_package_sitemap_aliases(client):
+    aliases = {
+        "sitemap.xml": "/sitemap.xml",
+        "sitemap-core.xml": "/sitemap-pages.xml",
+        "sitemap-properties.xml": "/sitemap-hubs.xml",
+        "sitemap-blog.xml": "/sitemap-blog.xml",
+        "sitemap-businesses.xml": "/sitemap-businesses.xml",
+    }
+    for filename, target in aliases.items():
+        for method in (client.get, client.head):
+            response = method(f"/sitemaps/{filename}", follow_redirects=False)
+            assert response.status_code == 301
+            assert response.headers["location"] == "https://tradecall.in" + target
+            assert method(target).status_code == 200
+    assert client.get("/sitemaps/unknown.xml").status_code == 404
