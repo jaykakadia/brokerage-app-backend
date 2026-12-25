@@ -8,6 +8,7 @@ from threading import RLock
 from typing import Optional, Any, List, Dict
 from collections import defaultdict
 from fastapi import APIRouter, Depends, Response, HTTPException, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_db
@@ -324,6 +325,25 @@ def _cached_inventory(db: Session):
 
 
 # --- ENDPOINTS ---
+
+# Compatibility for the SEO starter package. Keep the root dynamic sitemaps
+# authoritative instead of exposing stale, incomplete static XML inventories.
+_PACKAGE_SITEMAPS = {
+    "sitemap.xml": "/sitemap.xml",
+    "sitemap-core.xml": "/sitemap-pages.xml",
+    "sitemap-properties.xml": "/sitemap-hubs.xml",
+    "sitemap-blog.xml": "/sitemap-blog.xml",
+    "sitemap-businesses.xml": "/sitemap-businesses.xml",
+}
+
+
+@router.api_route("/sitemaps/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
+def redirect_package_sitemap(filename: str):
+    target = _PACKAGE_SITEMAPS.get(filename)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Sitemap not found")
+    return RedirectResponse(f"{BASE_URL}{target}", status_code=301)
+
 
 @router.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/sitemap_index.xml", methods=["GET", "HEAD"], include_in_schema=False)
