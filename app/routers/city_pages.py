@@ -333,47 +333,52 @@ def get_home_page(db: Session = Depends(get_db)):
         }
     ]
 
+    graph_entities = []
+    if f"{BASE_URL}/#organization" not in html:
+        graph_entities.append({
+            "@type": "Organization",
+            "@id": f"{BASE_URL}/#organization",
+            "name": "TradeCall India",
+            "url": f"{BASE_URL}/",
+            "telephone": "+91-9992292828",
+            "email": "support.tradecall@gmail.com",
+            "address": {
+                "@type": "PostalAddress",
+                "streetAddress": "Palwal",
+                "addressLocality": "Palwal",
+                "addressRegion": "Haryana",
+                "postalCode": "121102",
+                "addressCountry": "IN"
+            }
+        })
+    if f"{BASE_URL}/#website" not in html:
+        graph_entities.append({
+            "@type": "WebSite",
+            "@id": f"{BASE_URL}/#website",
+            "url": f"{BASE_URL}/",
+            "name": "TradeCall India",
+            "alternateName": ["TradeCall"],
+            "publisher": {"@id": f"{BASE_URL}/#organization"},
+            "inLanguage": "en-IN"
+        })
+    graph_entities.append({
+        "@type": "FAQPage",
+        "@id": f"{BASE_URL}/#faq",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": f["question"],
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": f["answer"]
+                }
+            }
+            for f in homepage_faqs
+        ]
+    })
     org_schema = {
         "@context": "https://schema.org",
-        "@graph": [
-            {
-                "@type": "Organization",
-                "@id": f"{BASE_URL}/#organization",
-                "name": "TradeCall India",
-                "url": BASE_URL,
-                "telephone": "+91 9992292828",
-                "address": {
-                    "@type": "PostalAddress",
-                    "streetAddress": "Palwal",
-                    "addressLocality": "Palwal",
-                    "addressRegion": "Haryana",
-                    "postalCode": "121102",
-                    "addressCountry": "IN"
-                }
-            },
-            {
-                "@type": "WebSite",
-                "@id": f"{BASE_URL}/#website",
-                "url": BASE_URL,
-                "name": "TradeCall India",
-                "publisher": {"@id": f"{BASE_URL}/#organization"}
-            },
-            {
-                "@type": "FAQPage",
-                "@id": f"{BASE_URL}/#faq",
-                "mainEntity": [
-                    {
-                        "@type": "Question",
-                        "name": f["question"],
-                        "acceptedAnswer": {
-                            "@type": "Answer",
-                            "text": f["answer"]
-                        }
-                    }
-                    for f in homepage_faqs
-                ]
-            }
-        ]
+        "@graph": graph_entities
     }
     schema_tag = f"""  <script type="application/ld+json">\n{json.dumps(org_schema, indent=2)}\n  </script>"""
     html = html.replace("</head>", f"{schema_tag}\n</head>")

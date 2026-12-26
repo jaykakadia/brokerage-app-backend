@@ -1,3 +1,4 @@
+import json
 import re
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -356,3 +357,39 @@ def test_business_share_title_includes_city_after_locality(client: TestClient, d
     assert f'<meta property="og:title" content="{expected}"' in html
     assert f'<meta name="twitter:title" content="{expected}"' in html
     assert f"<h1>{expected}</h1>" in html
+
+
+def test_homepage_has_single_canonical_website_schema(client: TestClient, db_session: Session):
+    """Homepage must serve exactly one WebSite and one Organization JSON-LD entity for TradeCall India."""
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.text
+
+    assert '<meta property="og:site_name" content="TradeCall India" />' in html
+    assert "<title>Buy, Sell & Rent Property - TradeCall India</title>" in html
+
+    blocks = re.findall(
+        r'<script\s+type=["\']application/ld\+json["\']>\s*(.*?)\s*</script>',
+        html,
+        flags=re.DOTALL,
+    )
+    entities = []
+    for block in blocks:
+        data = json.loads(block)
+        if "@graph" in data:
+            entities.extend(data["@graph"])
+        else:
+            entities.append(data)
+
+    websites = [e for e in entities if e.get("@type") == "WebSite"]
+    orgs = [e for e in entities if e.get("@type") == "Organization"]
+    faqs = [e for e in entities if e.get("@type") == "FAQPage"]
+
+    assert len(websites) == 1
+    assert websites[0]["name"] == "TradeCall India"
+    assert websites[0]["url"] == "https://tradecall.in/"
+    assert websites[0]["alternateName"] == ["TradeCall"]
+    assert websites[0]["publisher"] == {"@id": "https://tradecall.in/#organization"}
+    assert len(orgs) == 1
+    assert orgs[0]["name"] == "TradeCall India"
+    assert len(faqs) == 1
