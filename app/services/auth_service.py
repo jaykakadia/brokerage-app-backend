@@ -1,8 +1,9 @@
 import hashlib
+import logging
 import random
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Tuple, Optional
+from typing import Dict, List, Tuple, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -12,7 +13,10 @@ from app.db.models.user import User
 from app.db.models.otp import OtpVerification
 from app.schemas.auth import BootstrapAdminRequest, RegisterRequest, LoginRequest
 from app.services.mail_service import mail_service
+from app.services.whatsapp_service import whatsapp_service, normalize_whatsapp_phone
 from app.services.listing_assignment import claim_assigned_listings
+
+logger = logging.getLogger(__name__)
 
 
 OTP_RESEND_COOLDOWN_SECONDS = 60
@@ -53,11 +57,34 @@ class AuthService:
         name: Optional[str] = None,
         phone: Optional[str] = None
     ) -> str:
-        """Generates random 6-digit OTP, hashes it, stores with expiry/rate-limit, and dispatches via MailService."""
+        """Generates random 6-digit OTP, hashes it, stores with expiry/rate-limit, and dispatches via configured channel(s)."""
+        code, _ = self.generate_and_send_otp(email, action, db=db, name=name, phone=phone)
+        return code
+
+    def generate_and_send_otp(
+        self,
+        email: str,
+        action: str,
+        db: Optional[Session] = None,
+        name: Optional[str] = None,
+        phone: Optional[str] = None
+    ) -> Tuple[str, List[str]]:
+        """Generates, dispatches via OTP_CHANNEL (email | whatsapp | both), and persists the OTP.
+
+        Returns (otp_code, sent_channels) where sent_channels lists channels that succeeded.
+        """
+        wa_cfg = whatsapp_service.get_active_config(db)
+        channel = (wa_cfg["otp_channel"] or "email").strip().lower()
+        if channel not in {"email", "whatsapp", "both"}:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Invalid OTP_CHANNEL configuration."
+            )
+
         email_clean = email.lower().strip()
         key = (email_clean, action)
-
         now = datetime.now(timezone.utc)
+        existing_user: Optional[User] = None
 
         # Database checks before sending OTP
         if db:
@@ -83,6 +110,19 @@ class AuthService:
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail="No account found with this email address."
                     )
+            elif action == "profile_update" and channel in {"whatsapp", "both"} and not (phone and phone.strip()):
+                existing_user = db.query(User).filter(User.email == email_clean).first()
+
+        # Resolve and validate phone when WhatsApp is enabled
+        wa_phone = ""
+        if channel in {"whatsapp", "both"}:
+            phone_candidate = (phone or "").strip() or (getattr(existing_user, "phone", "") or "").strip()
+            wa_phone = normalize_whatsapp_phone(phone_candidate, wa_cfg["default_country_code"])
+            if channel == "whatsapp" and not wa_phone:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A valid mobile number is required to send the OTP on WhatsApp."
+                )
 
         existing = self._otp_store.get(key)
         # The API runs several worker processes, each with its own _otp_store, so the
@@ -98,9 +138,15 @@ class AuthService:
         if existing and not existing.is_used:
             wait = OTP_RESEND_COOLDOWN_SECONDS - int((now - existing.created_at).total_seconds())
             if wait > 0:
+                if channel == "whatsapp":
+                    cooldown_msg = f"An OTP was just sent to your WhatsApp. Check WhatsApp, or request a new one in {wait} seconds."
+                elif channel == "both":
+                    cooldown_msg = f"An OTP was just sent to your email and WhatsApp. Request a new one in {wait} seconds."
+                else:
+                    cooldown_msg = f"An OTP was just sent to this email. Check your inbox, or request a new one in {wait} seconds."
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"An OTP was just sent to this email. Check your inbox, or request a new one in {wait} seconds.",
+                    detail=cooldown_msg,
                     headers={"Retry-After": str(wait)}
                 )
 
@@ -117,20 +163,40 @@ class AuthService:
         hashed = self._hash_otp(email_clean, code)
         expires_at = now + timedelta(minutes=10)
 
-        # Dispatch via MailService. The OTP is stored only once the email has gone out,
-        # so a failed send never starts the resend cooldown.
-        sent_ok = True
-        if action == "register":
-            sent_ok = mail_service.send_verification_otp(email_clean, code, name=name)
-        elif action == "forgot":
-            sent_ok = mail_service.send_password_reset_otp(email_clean, code)
-        elif action == "profile_update":
-            sent_ok = mail_service.send_profile_verification_otp(email_clean, code)
+        # Dispatch via configured channel(s). The OTP is stored only once at least one
+        # channel succeeds, so a failed send never starts the resend cooldown.
+        sent_channels: List[str] = []
+        if channel in {"email", "both"}:
+            email_ok = True
+            if action == "register":
+                email_ok = mail_service.send_verification_otp(email_clean, code, name=name)
+            elif action == "forgot":
+                email_ok = mail_service.send_password_reset_otp(email_clean, code)
+            elif action == "profile_update":
+                email_ok = mail_service.send_profile_verification_otp(email_clean, code)
+            if email_ok:
+                sent_channels.append("email")
 
-        if not sent_ok:
+        if channel in {"whatsapp", "both"}:
+            if wa_phone:
+                if whatsapp_service.send_otp(wa_phone, code, action=action, name=name, db=db):
+                    sent_channels.append("whatsapp")
+            else:
+                logger.warning(
+                    "WhatsApp OTP skipped for action=%s because no valid phone number was provided.",
+                    action,
+                )
+
+        if not sent_channels:
+            if channel == "whatsapp":
+                fail_detail = "Unable to send verification OTP on WhatsApp. Please try again later."
+            elif channel == "both":
+                fail_detail = "Unable to send verification OTP. Please try again later."
+            else:
+                fail_detail = "Unable to send verification email. Please try again later."
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Unable to send verification email. Please try again later."
+                detail=fail_detail
             )
 
         record = OTPRecord(hashed, action, expires_at)
@@ -155,7 +221,7 @@ class AuthService:
             except Exception:
                 db.rollback()
 
-        return code
+        return code, sent_channels
 
     @staticmethod
     def _latest_otp_row(db: Session, email: str, action: str) -> Optional[OtpVerification]:

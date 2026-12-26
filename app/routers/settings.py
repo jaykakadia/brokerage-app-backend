@@ -6,9 +6,12 @@ from app.db.models.user import User
 from app.db.models.setting import SystemSetting
 from app.schemas.common import APIResponse, MessageResponse
 from app.schemas.setting import (
-    MailSettingsRead, MailSettingsUpdate, TestMailRequest, SignupGuideSettings, SocialLinksSettings
+    MailSettingsRead, MailSettingsUpdate, TestMailRequest,
+    OtpWhatsAppSettingsRead, OtpWhatsAppSettingsUpdate, TestWhatsAppRequest,
+    SignupGuideSettings, SocialLinksSettings,
 )
 from app.services.mail_service import mail_service
+from app.services.whatsapp_service import whatsapp_service, normalize_whatsapp_phone
 
 router = APIRouter(prefix="/api/v1/admin/settings", tags=["Admin Settings"])
 public_router = APIRouter(prefix="/api/v1/settings", tags=["Public Settings"])
@@ -235,3 +238,94 @@ def send_test_email(
         )
 
     return MessageResponse(status="success", message=f"Test email successfully sent to {target_email}!")
+
+
+def _read_whatsapp_settings(db: Session) -> OtpWhatsAppSettingsRead:
+    cfg = whatsapp_service.get_active_config(db)
+    return OtpWhatsAppSettingsRead(
+        otp_channel=cfg["otp_channel"],
+        whatsapp_api_url=cfg["api_url"],
+        whatsapp_api_version=cfg["api_version"],
+        whatsapp_phone_number_id=cfg["phone_number_id"],
+        whatsapp_otp_template_name=cfg["otp_template_name"],
+        whatsapp_otp_template_lang=cfg["otp_template_lang"],
+        whatsapp_otp_template_copy_code_button=cfg["copy_code_button"],
+        whatsapp_default_country_code=cfg["default_country_code"],
+        whatsapp_mock=cfg["mock"],
+        has_access_token=bool(cfg["access_token"]),
+    )
+
+
+@router.get("/whatsapp", response_model=APIResponse[OtpWhatsAppSettingsRead])
+def get_whatsapp_settings(
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin endpoint to view OTP channel and Meta WhatsApp Cloud API settings. Raw access token is never exposed."""
+    return APIResponse(status="success", data=_read_whatsapp_settings(db))
+
+
+@router.post("/whatsapp", response_model=APIResponse[OtpWhatsAppSettingsRead])
+def save_whatsapp_settings(
+    req: OtpWhatsAppSettingsUpdate,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin endpoint to update OTP channel and Meta WhatsApp Cloud API settings in system_settings."""
+    settings_map = {
+        "otp_channel": req.otp_channel,
+        "whatsapp_api_url": req.whatsapp_api_url,
+        "whatsapp_api_version": req.whatsapp_api_version.strip().strip("/") or "v21.0",
+        "whatsapp_phone_number_id": req.whatsapp_phone_number_id.strip(),
+        "whatsapp_otp_template_name": req.whatsapp_otp_template_name.strip(),
+        "whatsapp_otp_template_lang": req.whatsapp_otp_template_lang.strip() or "en_US",
+        "whatsapp_otp_template_copy_code_button": "true" if req.whatsapp_otp_template_copy_code_button else "false",
+        "whatsapp_default_country_code": req.whatsapp_default_country_code or "91",
+        "whatsapp_mock": "true" if req.whatsapp_mock else "false",
+    }
+    if req.whatsapp_access_token and req.whatsapp_access_token.strip():
+        from app.core.security import encrypt_secret
+        settings_map["whatsapp_access_token"] = encrypt_secret(req.whatsapp_access_token.strip())
+
+    for key, val in settings_map.items():
+        row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+        is_enc = key == "whatsapp_access_token"
+        if row:
+            row.value = val
+            row.is_encrypted = is_enc
+        else:
+            db.add(SystemSetting(key=key, value=val, is_encrypted=is_enc))
+
+    db.commit()
+    return APIResponse(
+        status="success",
+        message="OTP & WhatsApp settings saved successfully.",
+        data=_read_whatsapp_settings(db),
+    )
+
+
+@router.post("/whatsapp/test", response_model=MessageResponse)
+def send_test_whatsapp_otp(
+    req: TestWhatsAppRequest,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin endpoint to send a test OTP message via the active WhatsApp Cloud API config."""
+    cfg = whatsapp_service.get_active_config(db)
+    normalized = normalize_whatsapp_phone(req.test_phone, cfg["default_country_code"])
+    if not normalized:
+        raise HTTPException(status_code=400, detail="Please enter a valid WhatsApp mobile number.")
+
+    success = whatsapp_service.send_otp(
+        to_phone=normalized,
+        otp="123456",
+        action="admin_test",
+        name=admin.name,
+        db=db,
+    )
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send test WhatsApp OTP. Check your Phone Number ID, Access Token, Template Name, and mock mode setting.",
+        )
+    return MessageResponse(status="success", message=f"Test WhatsApp OTP successfully sent to {normalized}!")

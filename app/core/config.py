@@ -82,6 +82,28 @@ class Settings(BaseSettings):
     BREVO_API_KEY: str = ""
     BREVO_SENDER_EMAIL: str = ""
 
+    # OTP delivery channel: "email" | "whatsapp" | "both"
+    OTP_CHANNEL: str = "email"
+
+    @field_validator("OTP_CHANNEL", mode="before")
+    @classmethod
+    def validate_otp_channel(cls, v: str) -> str:
+        normalized = str(v or "email").strip().lower()
+        if normalized not in {"email", "whatsapp", "both"}:
+            raise ValueError("OTP_CHANNEL must be one of: email, whatsapp, both")
+        return normalized
+
+    # Meta WhatsApp Cloud API (used when OTP_CHANNEL is "whatsapp" or "both")
+    WHATSAPP_API_URL: str = "https://graph.facebook.com"
+    WHATSAPP_API_VERSION: str = "v21.0"
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_OTP_TEMPLATE_NAME: str = ""
+    WHATSAPP_OTP_TEMPLATE_LANG: str = "en_US"
+    WHATSAPP_OTP_TEMPLATE_COPY_CODE_BUTTON: bool = True
+    WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
+    WHATSAPP_MOCK: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

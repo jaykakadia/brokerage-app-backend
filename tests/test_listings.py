@@ -635,3 +635,67 @@ def test_listings_exact_hash_id_search(client, admin_user):
     assert [item["id"] for item in res_tc.json()["data"]] == [target_id]
 
 
+def test_unavailable_listing_statuses_visible_without_contact_leak(client, test_user, admin_user):
+    """
+    Viewers can load sold/rented/suspended/deleted listing detail pages to see the status tag,
+    deleted/suspended listings redact all contact fields (even for business listings),
+    new lead reveals are blocked for unavailable statuses, and admin can restore deleted listings.
+    """
+    import json
+
+    client.post("/api/v1/auth/login", json={"email": admin_user.email, "password": "adminpass123"})
+    create_res = client.post("/api/v1/listings", data={
+        "title": "Status Demo Business",
+        "location": "Sector 12, Palwal",
+        "price": 0,
+        "owner_name": "Secret Owner",
+        "description": "Business listing\nContact: Secret Owner / 9999988888 / secret@example.com",
+        "form_data": json.dumps({
+            "kind": "business",
+            "name": "Status Demo Business",
+            "person": "Secret Owner",
+            "mobile": "9999988888",
+            "email": "secret@example.com",
+            "whatsapp": "9999988888",
+            "city": "Palwal",
+        }),
+    })
+    assert create_res.status_code == 200
+    listing_id = create_res.json()["data"]["id"]
+
+    for action, expected_status, should_redact_mobile in (
+        ("sold", "sold", False),
+        ("rented", "rented", False),
+        ("suspended", "suspended", True),
+        ("delete", "deleted", True),
+    ):
+        client.post("/api/v1/auth/login", json={"email": admin_user.email, "password": "adminpass123"})
+        st_res = client.post(f"/api/v1/listings/{listing_id}/status", json={"action": action})
+        assert st_res.status_code == 200
+
+        # Anonymous viewer sees status tag payload without private contact leaks
+        client.post("/api/v1/auth/logout")
+        detail_res = client.get(f"/api/v1/listings/{listing_id}")
+        assert detail_res.status_code == 200
+        payload = detail_res.json()["data"]
+        assert payload["status"] == expected_status
+        assert payload.get("form_data", {}).get("email") is None
+        if should_redact_mobile:
+            assert payload["owner_name"] == "[Hidden]"
+            assert payload.get("mobile") is None
+            assert payload.get("form_data", {}).get("mobile") is None
+            assert payload.get("form_data", {}).get("whatsapp") is None
+
+        # Logged-in viewer cannot unlock/burn a lead on an unavailable listing
+        client.post("/api/v1/auth/login", json={"email": test_user.email, "password": "password123"})
+        reveal_res = client.post("/api/v1/leads/reveal", json={"listing_id": listing_id})
+        assert reveal_res.status_code == 404
+
+    # Admin can restore a deleted listing back to approved (regression for admin/current_user NameError)
+    client.post("/api/v1/auth/login", json={"email": admin_user.email, "password": "adminpass123"})
+    restore_res = client.post(f"/api/v1/listings/{listing_id}/status", json={"action": "approve"})
+    assert restore_res.status_code == 200
+    assert client.get(f"/api/v1/listings/{listing_id}").json()["data"]["status"] == "approved"
+
+
+

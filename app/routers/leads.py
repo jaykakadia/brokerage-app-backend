@@ -37,7 +37,7 @@ def reveal_contact(
       records reveal in lead_reveals audit table, and commits atomically.
     """
     listing = db.query(Listing).filter(Listing.id == req.listing_id).first()
-    if not listing or listing.status in ["deleted", "suspended"]:
+    if not listing or listing.is_deleted or listing.status in ["deleted", "suspended", "sold", "rented"]:
         raise HTTPException(status_code=404, detail="Listing is no longer available.")
 
     # Fetch listing owner user record for phone/email

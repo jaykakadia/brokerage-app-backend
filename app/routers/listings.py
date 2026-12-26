@@ -202,10 +202,12 @@ def _listing_for_viewer(listing: Listing, user: Optional[User], unlocked: bool =
     elif getattr(listing, "kind", None) == "business":
         is_business = True
 
-    can_see = unlocked or (user is not None and (user.role.lower() == "admin" or user.id == listing.user_id))
+    is_unavailable_hidden = listing.is_deleted or listing.status in ("deleted", "suspended")
+    is_owner_or_admin = user is not None and (user.role.lower() == "admin" or user.id == listing.user_id)
+    can_see = (not is_unavailable_hidden and unlocked) or is_owner_or_admin
     data["unlocked"] = can_see
     if not can_see:
-        if is_business:
+        if is_business and not is_unavailable_hidden:
             data["owner_name"] = listing.owner_name
             # Business listings: publicly disclose mobile to everyone. Email & whatsapp remain locked.
             if isinstance(data.get("form_data"), dict):
@@ -609,9 +611,6 @@ def get_listing(
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found.")
 
-    if listing.is_deleted:
-        if not user or (user.role.lower() != "admin" and user.id != listing.user_id):
-            raise HTTPException(status_code=404, detail="Listing not found.")
     unlocked = user is not None and db.query(LeadReveal).filter(
         LeadReveal.user_id == user.id, LeadReveal.listing_id == listing.id
     ).first() is not None
@@ -949,7 +948,7 @@ def update_listing_status(
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found.")
 
-    if listing.is_deleted and current_user.role.lower() != "admin":
+    if listing.is_deleted and admin.role.lower() != "admin":
         raise HTTPException(status_code=400, detail="Cannot edit a deleted listing.")
 
     action = req.action.lower()
@@ -999,7 +998,7 @@ def set_listing_featured(
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found.")
 
-    if listing.is_deleted and current_user.role.lower() != "admin":
+    if listing.is_deleted and admin.role.lower() != "admin":
         raise HTTPException(status_code=400, detail="Cannot edit a deleted listing.")
 
     if req.featured:

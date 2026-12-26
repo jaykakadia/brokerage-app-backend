@@ -45,11 +45,16 @@ def get_csrf():
 
 @router.post("/send-otp", response_model=MessageResponse)
 def send_otp(req: SendOtpRequest, db: Session = Depends(get_db)):
-    auth_service.generate_and_store_otp(req.email, req.action, db=db, name=req.name, phone=req.phone)
-    return MessageResponse(
-        status="success",
-        message="OTP sent to your email. Valid for 10 minutes."
+    _, sent_channels = auth_service.generate_and_send_otp(
+        req.email, req.action, db=db, name=req.name, phone=req.phone
     )
+    if sent_channels == ["whatsapp"]:
+        msg = "OTP sent to your WhatsApp. Valid for 10 minutes."
+    elif "email" in sent_channels and "whatsapp" in sent_channels:
+        msg = "OTP sent to your email and WhatsApp. Valid for 10 minutes."
+    else:
+        msg = "OTP sent to your email. Valid for 10 minutes."
+    return MessageResponse(status="success", message=msg)
 
 
 @router.post("/verify-otp", response_model=MessageResponse)

@@ -102,6 +102,9 @@ def setup_test_environment():
     settings.SMTP_MOCK = True
     settings.CASHFREE_MOCK = True
     settings.BREVO_API_KEY = ""  # tests must never send real email
+    settings.OTP_CHANNEL = "email"
+    settings.WHATSAPP_MOCK = True
+    settings.WHATSAPP_ACCESS_TOKEN = ""  # tests must never call Meta Cloud API
     settings.COOKIE_SECURE = False
     settings.COOKIE_DOMAIN = None
     os.makedirs(os.path.join(test_upload, "listings"), exist_ok=True)
