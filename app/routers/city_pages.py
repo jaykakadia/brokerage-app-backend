@@ -299,6 +299,7 @@ def get_home_page(db: Session = Depends(get_db)):
 
     # 4. Robots & OpenGraph
     html = set_or_replace_meta(html, "name", "robots", "index, follow")
+    html = set_or_replace_meta(html, "property", "og:site_name", "TradeCall India")
     html = set_or_replace_meta(html, "property", "og:title", title)
     html = set_or_replace_meta(html, "property", "og:description", description)
     html = set_or_replace_meta(html, "property", "og:url", canonical)
