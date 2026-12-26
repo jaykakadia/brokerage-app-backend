@@ -172,7 +172,8 @@ async def upload_blog_image(
     admin: User = Depends(get_current_admin),
 ):
     """Admin endpoint to upload blog thumbnail/content image."""
-    from app.services.storage_service import storage_service, ALLOWED_EXTENSIONS
+    from app.core.config import settings
+    from app.services.storage_service import storage_service, ALLOWED_EXTENSIONS, public_url
     import os, uuid
     from starlette.concurrency import run_in_threadpool
 
@@ -181,21 +182,87 @@ async def upload_blog_image(
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file extension '{ext}'. Allowed: {list(ALLOWED_EXTENSIONS)}"
+            detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(ALLOWED_EXTENSIONS)}"
         )
 
     content = await file.read()
     if not content:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file.")
+    if len(content) > settings.MAX_UPLOAD_SIZE_BYTES:
+        max_mb = settings.MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Image exceeds maximum allowed size of {max_mb} MB."
+        )
 
-    detected_ext = storage_service._validate_image_bytes(content[:16]) or "jpg"
+    detected_ext = storage_service._validate_image_bytes(content[:16])
+    if not detected_ext:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image format. Content does not match JPEG, PNG, or WEBP signatures."
+        )
     content, detected_ext = await run_in_threadpool(storage_service._optimize_image, content, detected_ext)
 
     key = f"blogs/{uuid.uuid4().hex}.{detected_ext}"
     mime_type = "image/jpeg" if detected_ext == "jpg" else f"image/{detected_ext}"
     await run_in_threadpool(storage_service.backend.save, key, content, mime_type)
 
-    url = f"/uploads/{key}"
+    url = public_url(key) if settings.STORAGE_BACKEND.lower() == "s3" else f"/uploads/{key}"
+    return APIResponse(status="success", data={"url": url, "key": key})
+
+
+ALLOWED_VIDEO_EXTENSIONS = {".mp4": "video/mp4", ".webm": "video/webm"}
+MAX_BLOG_VIDEO_BYTES = 10 * 1024 * 1024  # 10 MB (fits under nginx client_max_body_size 12m)
+
+
+def _validate_video_bytes(header: bytes) -> Optional[str]:
+    if len(header) >= 8 and header[4:8] == b"ftyp":
+        return "mp4"
+    if len(header) >= 4 and header[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    return None
+
+
+@router.post("/admin/upload-video", response_model=APIResponse[dict])
+async def upload_blog_video(
+    file: UploadFile = File(...),
+    admin: User = Depends(get_current_admin),
+):
+    """Admin endpoint to upload short MP4/WebM videos for blog content."""
+    from app.core.config import settings
+    from app.services.storage_service import storage_service, public_url
+    import os, uuid
+    from starlette.concurrency import run_in_threadpool
+
+    filename = file.filename or "video.mp4"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported video format '{ext}'. Allowed: {sorted(ALLOWED_VIDEO_EXTENSIONS)}. For larger videos, embed a YouTube link."
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file.")
+    if len(content) > MAX_BLOG_VIDEO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Video exceeds the 10 MB upload limit. Please compress it or embed a YouTube link instead."
+        )
+
+    detected = _validate_video_bytes(content[:16])
+    if not detected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid video file. Content does not match MP4 or WebM signatures."
+        )
+
+    key = f"blogs/videos/{uuid.uuid4().hex}.{detected}"
+    mime_type = f"video/{detected}"
+    await run_in_threadpool(storage_service.backend.save, key, content, mime_type)
+
+    url = public_url(key) if settings.STORAGE_BACKEND.lower() == "s3" else f"/uploads/{key}"
     return APIResponse(status="success", data={"url": url, "key": key})
 
 
