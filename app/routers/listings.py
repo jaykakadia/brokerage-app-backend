@@ -707,21 +707,41 @@ async def create_listing(
     if current_user.role.lower() != "admin":
         user_active_listings = db.query(Listing).filter(
             Listing.user_id == current_user.id,
-            Listing.status != "deleted"
+            Listing.status != "deleted",
+            Listing.is_deleted.is_(False),
         ).count()
 
-        # Check if user has an active purchased plan
-        now = datetime.now(timezone.utc)
-        has_active_plan = current_user.plan_id and (
-            not current_user.plan_expires_at or current_user.plan_expires_at > now
+        # Read the current role limit on every submission. A positive role
+        # allowance is a floor, not a lower cap that cancels a purchased plan.
+        from app.db.models.role_limit import RoleLimit
+        from app.db.models.plan import Plan
+
+        role_limit = db.query(RoleLimit.max_listings).filter(
+            RoleLimit.role == current_user.role
+        ).scalar() or 0
+        expiry = current_user.plan_expires_at
+        if expiry is not None and expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        has_active_plan = bool(current_user.plan_id) and (
+            expiry is None or expiry > datetime.now(timezone.utc)
         )
 
-        if has_active_plan and current_user.listing_limit > 0:
-            allowed_limit = current_user.listing_limit
-        else:
-            from app.db.models.role_limit import RoleLimit
-            rl = db.query(RoleLimit).filter(RoleLimit.role == current_user.role).first()
-            allowed_limit = rl.max_listings if rl else 0
+        allowed_limit = role_limit
+        if has_active_plan:
+            # Existing subscribers retain credited posts even if an admin
+            # reduces the plan later. A raised plan/role limit takes effect
+            # immediately instead of being blocked by an old stored quota.
+            plan_limit = db.query(Plan.listing_limit).filter(
+                Plan.id == current_user.plan_id,
+                Plan.plan_type == "leads",
+                Plan.is_deleted.is_(False),
+                Plan.status == "active",
+            ).scalar() or 0
+            paid_limit = max(current_user.listing_limit or 0, plan_limit)
+            if paid_limit > 0:
+                # 0 remains the no-subscription unlimited setting; it must
+                # not silently remove existing finite paid-plan allowances.
+                allowed_limit = max(paid_limit, role_limit)
 
         # Only enforce when limit is set > 0
         if allowed_limit and allowed_limit > 0 and user_active_listings >= allowed_limit:
