@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -14,28 +14,51 @@ from app.schemas.category import CategoryRead, CategoryCreate, CategoryUpdate
 router = APIRouter(prefix="/api/v1/categories", tags=["Categories"])
 
 
-def _listing_category_name(form_data: Any) -> str:
+def _norm_category_name(raw: Any) -> str:
+    return " ".join(str(raw or "").split()).lower()
+
+
+def _listing_category_names(form_data: Any) -> Set[str]:
     data = form_data
     if isinstance(data, str):
         try:
             data = json.loads(data)
         except json.JSONDecodeError:
-            return ""
+            return set()
     if not isinstance(data, dict):
-        return ""
-    return str(data.get("category") or "").strip().lower()
+        return set()
+
+    names: Set[str] = set()
+    selected = data.get("selectedCategories")
+    if isinstance(selected, list):
+        for item in selected:
+            if isinstance(item, dict) and item.get("name"):
+                norm = _norm_category_name(item["name"])
+                if norm:
+                    names.add(norm)
+            elif isinstance(item, str):
+                norm = _norm_category_name(item)
+                if norm:
+                    names.add(norm)
+    if not names:
+        for key in ("categoryName", "category"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                for part in val.split(","):
+                    norm = _norm_category_name(part)
+                    if norm:
+                        names.add(norm)
+    return names
 
 
 def _listing_counts_by_category(db: Session) -> Dict[str, int]:
-    rows = db.query(Listing.form_data, Listing.status).all()
+    rows = db.query(Listing.form_data, Listing.status).filter(Listing.is_deleted == False).all()
     counts: Dict[str, int] = {}
     for form_data, status_value in rows:
         if (status_value or "").lower() == "deleted":
             continue
-        name = _listing_category_name(form_data)
-        if not name:
-            continue
-        counts[name] = counts.get(name, 0) + 1
+        for name in _listing_category_names(form_data):
+            counts[name] = counts.get(name, 0) + 1
     return counts
 
 
@@ -44,7 +67,7 @@ def _to_category_read(category: Category, counts: Dict[str, int]) -> CategoryRea
         id=category.id,
         name=category.name,
         description=category.description,
-        total_listings=counts.get(category.name.strip().lower(), 0),
+        total_listings=counts.get(_norm_category_name(category.name), 0),
         created_at=category.created_at
     )
 
