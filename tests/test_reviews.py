@@ -160,3 +160,76 @@ def test_reviews_image_upload(client, admin_user, test_user, db_session):
     pub = client.get(f"/api/v1/listings/{listing.id}/reviews")
     assert pub.status_code == 200
     assert pub.json()["data"]["reviews"][0]["images"] == rev["images"]
+
+
+def test_admin_can_edit_review(client, admin_user, test_user, db_session):
+    """Admin can edit rating, comment, and status; public view updates immediately."""
+    import io
+    from PIL import Image
+
+    listing = Listing(
+        user_id=admin_user.id,
+        title="Metro Plaza",
+        location="Palwal, Haryana",
+        price=1500000.0,
+        owner_name="Metro Group",
+        owner_role="Builder",
+        reference_code="MTR001",
+        status="approved",
+        form_data={"kind": "property", "city": "Palwal"},
+    )
+    db_session.add(listing)
+    db_session.commit()
+    db_session.refresh(listing)
+
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), color=(20, 80, 60)).save(buf, format="PNG")
+    _login(client, test_user, "password123")
+    sub = client.post(
+        f"/api/v1/listings/{listing.id}/reviews",
+        data={"rating": "2", "comment": "Initial comment"},
+        files=[("files", ("pic.png", buf.getvalue(), "image/png"))],
+    )
+    assert sub.status_code == 200
+    rev = sub.json()["data"]
+    rev_id = rev["id"]
+
+    # Non-admin forbidden
+    assert client.patch(
+        f"/api/v1/admin/reviews/{rev_id}",
+        json={"rating": 5, "comment": "Sneaky edit", "status": "approved"},
+    ).status_code == 403
+
+    # Admin edits rating, comment, and status
+    _login(client, admin_user, "adminpass123")
+    edit_res = client.patch(
+        f"/api/v1/admin/reviews/{rev_id}",
+        json={"rating": 5, "comment": "  Edited by admin  ", "status": "approved"},
+    )
+    assert edit_res.status_code == 200
+    updated = edit_res.json()["data"]
+    assert updated["rating"] == 5
+    assert updated["comment"] == "Edited by admin"
+    assert updated["status"] == "approved"
+    assert updated["images"] == rev["images"]  # images preserved
+
+    # Public listing reviews reflect the updated rating and comment
+    pub = client.get(f"/api/v1/listings/{listing.id}/reviews").json()["data"]
+    assert pub["total_reviews"] == 1
+    assert pub["average_rating"] == 5.0
+    assert pub["distribution"]["5"] == 1
+    assert pub["reviews"][0]["comment"] == "Edited by admin"
+
+    # Admin can clear comment without touching rating/status
+    clear_res = client.patch(f"/api/v1/admin/reviews/{rev_id}", json={"comment": "   "})
+    assert clear_res.status_code == 200
+    assert clear_res.json()["data"]["comment"] is None
+    assert clear_res.json()["data"]["rating"] == 5
+    assert clear_res.json()["data"]["status"] == "approved"
+
+    # Validation & missing ID checks
+    assert client.patch(f"/api/v1/admin/reviews/{rev_id}", json={"rating": 0}).status_code == 422
+    assert client.patch(f"/api/v1/admin/reviews/{rev_id}", json={"rating": 6}).status_code == 422
+    assert client.patch(f"/api/v1/admin/reviews/{rev_id}", json={"rating": None}).status_code == 422
+    assert client.patch(f"/api/v1/admin/reviews/{rev_id}", json={"status": None}).status_code == 422
+    assert client.patch("/api/v1/admin/reviews/999999", json={"rating": 4}).status_code == 404

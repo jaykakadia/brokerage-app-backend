@@ -26,11 +26,24 @@ class TestLocalityValidation:
             "North Colony",
             "Village Joharkhera",
             "Palwal Camp",
+            "60 feet road",
+            "60 ft road",
+            "100 feet road",
+            "200 ft bypass road",
+            "60 Feet Road, Sector 2",
+            "Sector 2, 60 Feet Road",
+            "Main 60 Feet Road Palwal",
+            "Near 60 feet road",
         ]
         for name in valid_samples:
             is_valid, err = validate_locality(name)
             assert is_valid, f"Expected '{name}' to be valid, got error: {err}"
             assert err is None
+
+        assert clean_and_normalize_locality("60 feet road") == "60 Feet Road"
+        assert clean_and_normalize_locality("Sector 2, 60 Feet Road") == "Sector 2, 60 Feet Road"
+        assert clean_and_normalize_locality("Main 60 Feet Road Palwal") == "Main 60 Feet Road Palwal"
+        assert clean_and_normalize_locality("Near 60 feet road") == "Near 60 Feet Road"
 
     def test_reject_junk_localities(self):
         junk_samples = [

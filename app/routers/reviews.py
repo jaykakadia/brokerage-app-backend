@@ -13,6 +13,7 @@ from app.schemas.common import APIResponse, MessageResponse
 from app.schemas.review import (
     ReviewCreate,
     ReviewStatusUpdate,
+    ReviewAdminUpdate,
     ReviewRead,
     ListingReviewsResponse,
     AdminReviewRead,
@@ -293,6 +294,39 @@ def admin_list_reviews(
     return APIResponse(
         status="success",
         data=[_to_admin_review_read(r) for r in reviews],
+    )
+
+
+@router.patch("/api/v1/admin/reviews/{review_id}", response_model=APIResponse[AdminReviewRead])
+def admin_update_review(
+    review_id: int,
+    req: ReviewAdminUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    review = db.query(Review).filter(Review.id == review_id, Review.is_deleted == False).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found.")
+
+    fields = req.model_fields_set
+    if "rating" in fields:
+        if req.rating is None:
+            raise HTTPException(status_code=422, detail="Rating must be an integer between 1 and 5.")
+        review.rating = req.rating
+    if "comment" in fields:
+        review.comment = (req.comment.strip() or None) if req.comment is not None else None
+    if "status" in fields:
+        if req.status is None:
+            raise HTTPException(status_code=422, detail="Invalid review status.")
+        review.status = req.status
+
+    db.commit()
+    db.refresh(review)
+
+    return APIResponse(
+        status="success",
+        message=f"Review #{review.id} updated.",
+        data=_to_admin_review_read(review),
     )
 
 

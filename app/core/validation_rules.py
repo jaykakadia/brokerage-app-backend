@@ -36,8 +36,8 @@ JUNK_LOCALITY_WORDS = {
 # Rejects phrases like "500-mtr-away-from-highway", "2 km from bypass", "opposite to bus stand"
 # BUT preserves legitimate names containing Road or Highway (e.g. "South Delhi", "Nahar Road", "Mathura Road")
 DISTANCE_PHRASE_REGEX = re.compile(
-    r'\b(?:\d+[\s-]*(?:mtr|meter|metre|km|kilometer|feet|ft|mile)s?[\s-]*(?:away|from|off)?(?:[\s-]+(?:from|to|near|off))?[\s-]*(?:highway|bypass|station|metro|road|bus|expressway|stand|airport))\b'
-    r'|(?:\b(?:\d+[\s-]*(?:mtr|meter|metre|km|kilometer|feet|ft|mile)s?[\s-]*(?:away|from|off))\b)'
+    r'\b(?:\d+[\s-]*(?:mtr|meter|metre|km|kilometer|feet|ft|mile)s?[\s-]+(?:away(?:[\s-]+from)?|from|off|to|near)[\s-]+(?:the[\s-]+)?(?:highway|bypass|station|metro|road|bus|expressway|stand|airport))\b'
+    r'|(?:\b(?:\d+[\s-]*(?:mtr|meter|metre|km|kilometer|feet|ft|mile)s?[\s-]+(?:away|from|off))\b)'
     r'|(?:\b(?:opposite|opp|behind|near|beside|adjacent)[\s-]+(?:to[\s-]+)?(?:the[\s-]+)?(?:highway|station|metro|road|bus|expressway|stand|bypass|airport)\b)',
     re.IGNORECASE
 )

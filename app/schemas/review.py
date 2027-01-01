@@ -15,6 +15,12 @@ class ReviewStatusUpdate(BaseModel):
     status: ReviewStatus
 
 
+class ReviewAdminUpdate(BaseModel):
+    rating: Optional[int] = Field(None, ge=1, le=5, description="Star rating from 1 to 5")
+    comment: Optional[str] = Field(None, max_length=2000, description="Review feedback text")
+    status: Optional[ReviewStatus] = None
+
+
 class ReviewRead(BaseModel):
     id: int
     listing_id: int
